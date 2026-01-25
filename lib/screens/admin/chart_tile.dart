@@ -1,5 +1,6 @@
 // chart_tile.dart
 import 'package:flutter/material.dart';
+import '../../models/chat.dart';
 import 'message_screen.dart'; // import Chat model
 
 class ChatTile extends StatelessWidget {

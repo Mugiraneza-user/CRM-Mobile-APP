@@ -133,24 +133,7 @@ class _ProfilePageState extends State<ProfilePage> {
                     const SizedBox(height: 24),
 
                     // Stats Row
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _buildStatItem('Orders', '24', Icons.shopping_bag),
-                        Container(
-                          width: 1,
-                          height: 40,
-                          color: Colors.grey.shade200,
-                        ),
-                        _buildStatItem('Leads', '18', Icons.leaderboard),
-                        Container(
-                          width: 1,
-                          height: 40,
-                          color: Colors.grey.shade200,
-                        ),
-                        _buildStatItem('Score', '9.2', Icons.star),
-                      ],
-                    ),
+
                   ],
                 ),
               ),

@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import '../../database/database_helper.dart';
-import 'chart_tile.dart';
 import '/components/navigation_bar.dart';
+import '/database/database_helper.dart' ;
+import '/models/lead.dart' as hide ; // Import Lead model to get phone numbers
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart'; // Add for launching calls/SMS
+
+// Add to pubspec.yaml: url_launcher: ^6.0.0
 
 // Entry point
 void main() {
@@ -23,68 +26,47 @@ class MessageScreen extends StatelessWidget {
         primaryColor: Colors.blue,
         fontFamily: 'Poppins',
       ),
-      home: const ChatPage(),
+      home: const CommunicationsHub(),
     );
   }
 }
 
-// Chat model
-class Chat {
-  final String name;
-  final String message;
-  final String date;
-  final String avatarUrl;
-  final bool unread;
-  final bool isGroup;
-
-  Chat({
-    required this.name,
-    required this.message,
-    required this.date,
-    required this.avatarUrl,
-    this.unread = false,
-    this.isGroup = false,
-  });
-}
-
-// Chat Page
-class ChatPage extends StatefulWidget {
-  const ChatPage({super.key});
+// Communications Hub (renamed from ChatPage)
+class CommunicationsHub extends StatefulWidget {
+  const CommunicationsHub({super.key});
 
   @override
-  State<ChatPage> createState() => _ChatPageState();
+  State<CommunicationsHub> createState() => _CommunicationsHubState();
 }
-class _ChatPageState extends State<ChatPage> {
-  List<Chat> _recentChats = [];
-  List<Chat> _groupChats = [];
+
+class _CommunicationsHubState extends State<CommunicationsHub> {
+  List<Lead> _leads = []; // Changed from Chat to Lead
+  List<Lead> _todaysFollowUps = [];
   bool _isLoading = true;
   final DatabaseHelper _dbHelper = DatabaseHelper();
 
   @override
   void initState() {
     super.initState();
-    _loadChats();
+    _loadLeads();
   }
-  Future<void> _loadChats() async {
+
+  Future<void> _loadLeads() async {
     setState(() => _isLoading = true);
 
     try {
       final userId = await _getCurrentUserId();
 
-      // Load chats from database
-      _recentChats = await _dbHelper.getLeadChats(userId);
-      _groupChats = await _dbHelper.getGroupChats(userId);
+      // Use the SAME approach as your Leads Screen
+      final dbHelper = DatabaseHelper();
+      _leads = await dbHelper.getLeadsByUserId(userId);
 
-      // If no chats exist, create some from leads
-      if (_recentChats.isEmpty) {
-        await _dbHelper.createChatsFromLeads(userId);
-        _recentChats = await _dbHelper.getLeadChats(userId);
-      }
+      _todaysFollowUps = _leads.where((lead) => true).toList();
 
     } catch (e) {
-      print('Error loading chats: $e');
-      _recentChats = [];
-      _groupChats = [];
+      print('Error loading leads: $e');
+      _leads = [];
+      _todaysFollowUps = [];
     } finally {
       setState(() => _isLoading = false);
     }
@@ -95,20 +77,232 @@ class _ChatPageState extends State<ChatPage> {
     return prefs.getInt('userId') ?? 1;
   }
 
+  // Launch phone call
+  Future<void> _callLead(Lead lead) async {
+    if (lead.phone == null || lead.phone!.isEmpty) {
+      _showError('No phone number for ${lead.name}');
+      return;
+    }
+
+    final url = Uri.parse('tel:${lead.phone}');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url);
+      // After call, you can log it
+      _logCommunication(lead, 'call', 'Called ${lead.name}');
+    } else {
+      _showError('Cannot make call');
+    }
+  }
+
+  // Launch SMS
+  Future<void> _smsLead(Lead lead) async {
+    if (lead.phone == null || lead.phone!.isEmpty) {
+      _showError('No phone number for ${lead.name}');
+      return;
+    }
+
+    final url = Uri.parse('sms:${lead.phone}?body=Hi ${lead.name}, ');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url);
+      _logCommunication(lead, 'sms', 'Sent SMS to ${lead.name}');
+    } else {
+      _showError('Cannot send SMS');
+    }
+  }
+
+  // Launch WhatsApp
+  Future<void> _whatsappLead(Lead lead) async {
+    if (lead.phone == null || lead.phone!.isEmpty) {
+      _showError('No phone number for ${lead.name}');
+      return;
+    }
+
+    // Clean phone number (remove +, spaces, etc.)
+    String cleanPhone = lead.phone!.replaceAll(RegExp(r'[+\s]'), '');
+    final url = Uri.parse('https://wa.me/$cleanPhone?text=Hi ${lead.name}, ');
+
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url);
+      _logCommunication(lead, 'whatsapp', 'Sent WhatsApp to ${lead.name}');
+    } else {
+      _showError('Cannot open WhatsApp');
+    }
+  }
+
+  // Launch Email
+  Future<void> _emailLead(Lead lead) async {
+    if (lead.email == null || lead.email!.isEmpty) {
+      _showError('No email for ${lead.name}');
+      return;
+    }
+
+    final url = Uri.parse('mailto:${lead.email}?subject=Hello&body=Hi ${lead.name}, ');
+    if (await canLaunchUrl(url)) {
+      await launchUrl(url);
+      _logCommunication(lead, 'email', 'Sent email to ${lead.name}');
+    } else {
+      _showError('Cannot send email');
+    }
+  }
+
+  // Log communication (simplified - you'll need to add Communication model later)
+  Future<void> _logCommunication(Lead lead, String type, String message) async {
+    // Show quick log dialog
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Log Interaction with ${lead.name}'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('You just $type ${lead.name}'),
+            const SizedBox(height: 16),
+            TextField(
+              decoration: const InputDecoration(
+                hintText: 'Add notes about this interaction...',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 3,
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Text('Set follow-up:'),
+                const SizedBox(width: 10),
+                DropdownButton<String>(
+                  value: '3 days',
+                  items: ['Tomorrow', '3 days', '1 week', '2 weeks']
+                      .map((e) => DropdownMenuItem(value: e, child: Text(e)))
+                      .toList(),
+                  onChanged: (value) {},
+                ),
+              ],
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Skip'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              // Save to database here
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Interaction logged with ${lead.name}')),
+              );
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
+  }
+
+  Widget _buildLoadingIndicator() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          CircularProgressIndicator(
+            color: const Color(0xFF0175FF),
+          ),
+          const SizedBox(height: 16),
+          Text(
+            'Loading communications...',
+            style: TextStyle(
+              color: Colors.grey.shade600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEmptyState() {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Container(
+            width: 120,
+            height: 120,
+            decoration: BoxDecoration(
+              color: const Color(0xFF0175FF).withOpacity(0.05),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.people_outline,
+              color: Color(0xFF0175FF),
+              size: 56,
+            ),
+          ),
+          const SizedBox(height: 24),
+          const Text(
+            'No Leads Yet',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Add leads to start communicating',
+            style: TextStyle(
+              fontSize: 16,
+              color: Colors.grey.shade600,
+            ),
+          ),
+          const SizedBox(height: 32),
+          ElevatedButton(
+            onPressed: () {
+              // Navigate to add lead screen
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0175FF),
+              padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text(
+              'Add First Lead',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-
     return Scaffold(
       backgroundColor: Colors.white,
       body: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Header
+            // Header - Renamed to COMMUNICATIONS
             _buildHeader(),
 
             // Search Bar
             _buildSearchBar(),
+
+            // Today's Follow-ups Section (NEW)
+            if (_todaysFollowUps.isNotEmpty)
+              _buildFollowUpSection(),
 
             // Divider
             Container(
@@ -117,19 +311,21 @@ class _ChatPageState extends State<ChatPage> {
               margin: const EdgeInsets.symmetric(vertical: 8),
             ),
 
-            // Main content with tabs
+            // Main content
             Expanded(
-              child: SingleChildScrollView(
+              child: _isLoading
+                  ? _buildLoadingIndicator()
+                  : SingleChildScrollView(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const SizedBox(height: 16),
 
-                    // Message heading
+                    // Changed from "Message" to "All Leads"
                     const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 20),
                       child: Text(
-                        "Message",
+                        "All Leads",
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w600,
@@ -140,12 +336,12 @@ class _ChatPageState extends State<ChatPage> {
 
                     const SizedBox(height: 20),
 
-                    // Group Chat Section
-                    if (_groupChats.isNotEmpty)
-                      _buildChatSection("GROUP CHAT", _groupChats, context),
+                    // Leads List (instead of Chat Section)
+                    if (_leads.isNotEmpty)
+                      _buildLeadsSection(),
 
-                    // Empty state if no chats
-                    if (_recentChats.isEmpty && _groupChats.isEmpty)
+                    // Empty state if no leads
+                    if (_leads.isEmpty)
                       _buildEmptyState(),
 
                     const SizedBox(height: 30),
@@ -160,7 +356,7 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  // Header
+  // Header - Updated title
   Widget _buildHeader() {
     return const Padding(
       padding: EdgeInsets.symmetric(horizontal: 20, vertical: 16),
@@ -168,7 +364,7 @@ class _ChatPageState extends State<ChatPage> {
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
-            "FEEDBACK.",
+            "Communications",
             style: TextStyle(
               fontSize: 22,
               fontWeight: FontWeight.w700,
@@ -185,7 +381,7 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  // Search bar
+  // Search bar - Updated hint text
   Widget _buildSearchBar() {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -204,11 +400,14 @@ class _ChatPageState extends State<ChatPage> {
               child: TextField(
                 style: const TextStyle(color: Colors.black, fontSize: 15),
                 decoration: InputDecoration(
-                  hintText: "Search here...",
+                  hintText: "Search leads...",
                   hintStyle: TextStyle(color: Colors.grey.shade600),
                   border: InputBorder.none,
                   contentPadding: EdgeInsets.zero,
                 ),
+                onChanged: (query) {
+                  _searchLeads(query);
+                },
               ),
             ),
           ],
@@ -217,376 +416,339 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  // Chat Section
-  Widget _buildChatSection(String title, List<Chat> chats, BuildContext context) {
+  // Today's Follow-ups Section (NEW)
+  Widget _buildFollowUpSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // Section Title
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          child: Text(
-            title,
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                "Today's Follow-ups",
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
+              ),
+              Chip(
+                label: Text('${_todaysFollowUps.length} leads'),
+                backgroundColor: const Color(0xFF0175FF).withOpacity(0.1),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 160,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            itemCount: _todaysFollowUps.length,
+            itemBuilder: (context, index) {
+              return _buildFollowUpCard(_todaysFollowUps[index]);
+            },
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildFollowUpCard(Lead lead) {
+    return Container(
+      width: 200,
+      margin: const EdgeInsets.only(right: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF0175FF).withOpacity(0.05),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: const Color(0xFF0175FF).withOpacity(0.2),
+          width: 1,
+        ),
+      ),
+        child: ClipRRect( // prevents visual overflow
+          borderRadius: BorderRadius.circular(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            lead.name,
             style: const TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w600,
               color: Colors.black87,
             ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          if (lead.phone != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              lead.phone!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 14,
+                color: Colors.grey.shade600,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              ActionChip(
+                avatar: const Icon(Icons.phone, size: 16),
+                label: const Text('Call'),
+                onPressed: () => _callLead(lead),
+              ),
+              ActionChip(
+                avatar: const Icon(Icons.message, size: 16),
+                label: const Text('SMS'),
+                onPressed: () => _smsLead(lead),
+              ),
+            ],
+          ),
+        ],
+      ),
+        ),
+    );
+  }
+
+  // Leads Section (instead of Chat Section)
+  Widget _buildLeadsSection() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      child: Column(
+        children: [
+          ListView.separated(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: _leads.length,
+            separatorBuilder: (context, index) => const SizedBox(height: 12),
+            itemBuilder: (context, index) {
+              return _buildLeadCard(_leads[index]);
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Lead Card (instead of Chat Item)
+  Widget _buildLeadCard(Lead lead) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: Colors.grey.shade200, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.05),
+            blurRadius: 8,
+            offset: const Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              // Lead Avatar
+              CircleAvatar(
+                radius: 24,
+                backgroundColor: const Color(0xFF0175FF).withOpacity(0.1),
+                child: Text(
+                  lead.name.substring(0, 1).toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0175FF),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 16),
+
+              // Lead Info
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      lead.name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.black87,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    if (lead.phone != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        lead.phone!,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: Colors.grey.shade600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                    if (lead.company != null) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        lead.company!,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.grey.shade500,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+
+              // Lead Score
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: _getScoreColor(lead.score).withOpacity(0.1),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: _getScoreColor(lead.score).withOpacity(0.3),
+                    width: 1,
+                  ),
+                ),
+                child: Text(
+                  'Score: ${lead.score.toStringAsFixed(1)}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: _getScoreColor(lead.score),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Quick Action Buttons (NEW - THE CORE FUNCTIONALITY)
+          const SizedBox(height: 12),
+          Container(
+            height: 1,
+            color: Colors.grey.shade100,
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _buildActionButton(
+                icon: Icons.phone,
+                label: 'Call',
+                color: Colors.green,
+                onPressed: () => _callLead(lead),
+              ),
+              _buildActionButton(
+                icon: Icons.message,
+                label: 'SMS',
+                color: Colors.blue,
+                onPressed: () => _smsLead(lead),
+              ),
+              _buildActionButton(
+                icon: Icons.chat,
+                label: 'WhatsApp',
+                color: Colors.green.shade700,
+                onPressed: () => _whatsappLead(lead),
+              ),
+              if (lead.email != null && lead.email!.isNotEmpty)
+                _buildActionButton(
+                  icon: Icons.email,
+                  label: 'Email',
+                  color: Colors.red,
+                  onPressed: () => _emailLead(lead),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionButton({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onPressed,
+  }) {
+    return Column(
+      children: [
+        IconButton(
+          onPressed: onPressed,
+          icon: Icon(icon, color: color, size: 24),
+          style: IconButton.styleFrom(
+            backgroundColor: color.withOpacity(0.1),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+            padding: const EdgeInsets.all(12),
           ),
         ),
-
-        const SizedBox(height: 16),
-
-        // Chat List
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          itemCount: chats.length,
-          separatorBuilder: (context, index) => const SizedBox(height: 12),
-          itemBuilder: (context, index) {
-            return _buildChatItem(chats[index], context);
-          },
+        const SizedBox(height: 4),
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            color: Colors.grey.shade600,
+            fontWeight: FontWeight.w500,
+          ),
         ),
       ],
     );
   }
 
-  // Chat Item
-  Widget _buildChatItem(Chat chat, BuildContext context) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => ChatWithApp(chat: chat),
-          ),
-        );
-      },
-      child: Container(
-        padding: const EdgeInsets.all(16),
-        decoration: BoxDecoration(
-          color: Colors.grey.shade50,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: Colors.grey.shade200,
-            width: 1,
-          ),
-        ),
-        child: Row(
-          children: [
-            // Avatar with group indicator
-            Stack(
-              children: [
-                CircleAvatar(
-                  radius: 28,
-                  backgroundImage: NetworkImage(chat.avatarUrl),
-                ),
-                if (chat.isGroup)
-                  Positioned(
-                    bottom: 0,
-                    right: 0,
-                    child: Container(
-                      width: 20,
-                      height: 20,
-                      decoration: BoxDecoration(
-                        color: Colors.blue,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 2),
-                      ),
-                      child: const Icon(
-                        Icons.group,
-                        size: 10,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-
-            const SizedBox(width: 16),
-
-            // Chat details
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        chat.name,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600,
-                          color: Colors.black,
-                        ),
-                      ),
-                      Text(
-                        chat.date,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Colors.grey.shade600,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
-                  ),
-
-                  const SizedBox(height: 6),
-
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          chat.message,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: Colors.grey.shade700,
-                            fontWeight: FontWeight.w400,
-                          ),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      if (chat.unread)
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: const BoxDecoration(
-                            color: Colors.blue,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-// Navigation item widget
-class _NavItem extends StatelessWidget {
-  final IconData icon;
-  final IconData activeIcon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  const _NavItem({
-    super.key,
-    required this.icon,
-    required this.activeIcon,
-    required this.label,
-    this.active = false,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            active ? activeIcon : icon,
-            color: active ? Colors.blue : Colors.grey,
-            size: 24,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: active ? Colors.blue : Colors.grey,
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-// Message model for chat screen
-class Message {
-  final String text;
-  final bool isMe;
-  final String time;
-
-  Message({
-    required this.text,
-    required this.isMe,
-    required this.time,
-  });
-}
-
-// Option 1: With AppBar
-class ChatWithApp extends StatelessWidget {
-  final Chat chat;
-
-  const ChatWithApp({super.key, required this.chat});
-
-  @override
-  Widget build(BuildContext context) {
-    final messages = [
-      Message(text: "Are you still travelling?", isMe: false, time: "3:00 PM"),
-      Message(text: "Yes, I'm in Istanbul.", isMe: true, time: "3:01 PM"),
-      Message(text: "Ooh, that's cool!", isMe: false, time: "3:02 PM"),
-      Message(text: "Is it raining?", isMe: false, time: "3:03 PM"),
-      Message(text: "All good, weather is perfect!", isMe: true, time: "3:05 PM"),
-    ];
-
-    return Scaffold(
-      backgroundColor: Colors.white,
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          onPressed: () => Navigator.pop(context),  // Changed from onTap to onPressed
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-        ),
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundImage: NetworkImage(chat.avatarUrl),
-            ),
-            const SizedBox(width: 12),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  chat.name,
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.black,
-                  ),
-                ),
-                Text(
-                  "Active now",
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey.shade600,
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            onPressed: () {},  // Changed from onTap to onPressed
-            icon: const Icon(Icons.more_vert, color: Colors.black),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.all(16),
-              itemCount: messages.length,
-              itemBuilder: (context, index) {
-                final msg = messages[index];
-                return Align(
-                  alignment:
-                  msg.isMe ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 12),
-                    padding: const EdgeInsets.all(12),
-                    constraints: BoxConstraints(
-                      maxWidth: MediaQuery.of(context).size.width * 0.75,
-                    ),
-                    decoration: BoxDecoration(
-                      color: msg.isMe ? Colors.blue : Colors.grey.shade100,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: msg.isMe
-                          ? CrossAxisAlignment.end
-                          : CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          msg.text,
-                          style: TextStyle(
-                            color: msg.isMe ? Colors.white : Colors.black,
-                            fontSize: 14,
-                          ),),
-                        const SizedBox(height: 4),
-                        Text(
-                          msg.time,
-                          style: TextStyle(
-                            color: msg.isMe
-                                ? Colors.white.withOpacity(0.8)
-                                : Colors.grey.shade600,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-          _buildMessageInput(),
-        ],
-      ),
-    );
+  Color _getScoreColor(double score) {
+    if (score >= 8) return Colors.green;
+    if (score >= 6) return Colors.blue;
+    if (score >= 4) return Colors.orange;
+    return Colors.red;
   }
 
-  // Message input
-  Widget _buildMessageInput() {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Colors.grey.shade200)),
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            icon: Icon(Icons.add_circle_outline, color: Colors.grey.shade600),
-            onPressed: () {},
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: Colors.grey.shade100,
-                borderRadius: BorderRadius.circular(25),
-              ),
-              child: const TextField(
-                style: TextStyle(color: Colors.black),
-                decoration: InputDecoration(
-                  hintText: "Type a message...",
-                  hintStyle: TextStyle(color: Colors.grey),
-                  border: InputBorder.none,
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: 8),
-          Container(
-            width: 40,
-            height: 40,
-            decoration: const BoxDecoration(
-              color: Colors.blue,
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(Icons.send, color: Colors.white, size: 20),
-          ),
-        ],
-      ),
-    );
+  Future<void> _searchLeads(String query) async {
+    try {
+      final userId = await _getCurrentUserId();
+
+      if (query.isEmpty) {
+        await _loadLeads();
+        return;
+      }
+
+      // Get database instance directly
+      final db = await _dbHelper.database;
+      final result = await db.rawQuery('''
+      SELECT * FROM leads 
+      WHERE userId = ? AND (name LIKE ? OR email LIKE ? OR company LIKE ? OR phone LIKE ?)
+      ORDER BY createdAt DESC
+    ''', [userId, '%$query%', '%$query%', '%$query%', '%$query%']);
+
+      // Convert using your models/lead.dart Lead.fromMap
+      final searchResults = result.map((map) => Lead.fromMap(map)).toList();
+
+      setState(() {
+        _leads = searchResults;
+        _todaysFollowUps = searchResults.where((lead) => true).toList();
+      });
+    } catch (e) {
+      print('Error searching leads: $e');
+    }
   }
 }

@@ -7,6 +7,7 @@ import '/components/navigation_bar.dart';
 import '/models/custom.dart';
 import '/models/product.dart';
 import '/models/sale.dart';
+
 // import '/models/lead.dart' as model;
 
 class SalesManagementScreen extends StatefulWidget {
