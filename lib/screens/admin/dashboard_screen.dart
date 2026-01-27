@@ -11,6 +11,7 @@ import '/database/database_helper.dart';
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
+
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
@@ -18,7 +19,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   double _currentMonthRevenue = 0.0;
   bool _isLoadingRevenue = false;
-
+  bool isNameVisible = true;
   int _currentMonthSales = 0;
   bool _isLoadingSalesData = false;
 
@@ -235,33 +236,77 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     'Welcome back,',
                     style: TextStyle(
                       color: Colors.white.withOpacity(0.9),
-                      fontSize: 14,
+                      fontSize: 15,
                       fontWeight: FontWeight.w500,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  Text(
-                    displayName,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'Poppins',
+                  // Text(
+                  //   displayName,
+                  //   style: const TextStyle(
+                  //     color: Colors.white,
+                  //     fontSize: 20,
+                  //     fontWeight: FontWeight.w700,
+                  //     fontFamily: 'Poppins',
+                  //   ),
+                  // ),
+                  /// SHOW / HIDE NAME
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 250),
+                    child: isNameVisible
+                        ? Text(
+                      displayName,
+                      key: const ValueKey('visible'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        fontFamily: 'Poppins',
+                      ),
+                    )
+                        : const SizedBox(
+                      key: ValueKey('hidden'),
+                      height: 24,
                     ),
                   ),
+
                 ],
               ),
-              Container(
-                width: 44,
-                height: 44,
-                decoration: BoxDecoration(
-                  color: Colors.white.withOpacity(0.2),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.notifications_outlined,
-                  color: Colors.white,
-                  size: 22,
+              // Container(
+              //   width: 44,
+              //   height: 44,
+              //   decoration: BoxDecoration(
+              //     color: Colors.white.withOpacity(0.2),
+              //     borderRadius: BorderRadius.circular(12),
+              //   ),
+              //   child: const Icon(
+              //     Icons.notifications_outlined,
+              //     color: Colors.white,
+              //     size: 22,
+              //   ),
+              // ),
+              /// EYE ICON
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  setState(() {
+                    isNameVisible = !isNameVisible;
+                  });
+                },
+                child: Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.2),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    isNameVisible
+                        ? Icons.visibility       // 👁️ open
+                        : Icons.visibility_off,  // 🙈 closed
+                    color: Colors.white,
+                    size: 22,
+                  ),
                 ),
               ),
             ],

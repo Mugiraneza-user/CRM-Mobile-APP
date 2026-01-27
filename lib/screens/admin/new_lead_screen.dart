@@ -197,7 +197,7 @@ class _NewLeadScreenState extends State<NewLeadScreen> {
                 child: ElevatedButton(
                   onPressed: _isSaving ? null : _saveLead,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF0175FF),
+                    backgroundColor: Colors.green,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
@@ -207,7 +207,7 @@ class _NewLeadScreenState extends State<NewLeadScreen> {
                       : const Text(
                     'Save Lead',
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: 18,
                       fontWeight: FontWeight.w600,
                     ),
                   ),

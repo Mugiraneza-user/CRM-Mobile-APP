@@ -472,15 +472,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                 if (kDebugMode)
                                   Padding(
                                     padding: const EdgeInsets.only(top: 8.0),
-                                    child: TextButton(
-                                      onPressed: authProvider.isLoading
-                                          ? null
-                                          : _createDemoAccount,
-                                      child: const Text(
-                                        'Use demo account (debug)',
-                                        style: TextStyle(color: Colors.black54),
-                                      ),
-                                    ),
+                                    // child: TextButton(
+                                    //   onPressed: authProvider.isLoading
+                                    //       ? null
+                                    //       : _createDemoAccount,
+                                    //   child: const Text(
+                                    //     'Use demo account (debug)',
+                                    //     style: TextStyle(color: Colors.black54),
+                                    //   ),
+                                    // ),
                                   ),
                               ],
                             ),

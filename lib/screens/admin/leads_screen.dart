@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'dart:async';
 import '../../database/database_helper.dart';
+import 'lead_transactions_sheet.dart';
 import 'new_lead_screen.dart';
 import '/components/navigation_bar.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -454,14 +455,15 @@ class _LeadsScreenState extends State<LeadsScreen> {
         color: Colors.transparent,
         child: InkWell(
           onTap: () {
-            // Navigate to lead details
+            // Navigate to lead transactions
+            _showLeadTransactions(lead);
           },
           borderRadius: BorderRadius.circular(16),
           child: Padding(
             padding: const EdgeInsets.all(20),
             child: Row(
               children: [
-                // Score Circle
+                // Score Circle (your existing code)
                 Container(
                   width: 60,
                   height: 60,
@@ -486,7 +488,7 @@ class _LeadsScreenState extends State<LeadsScreen> {
                 ),
                 const SizedBox(width: 16),
 
-                // Lead Info
+                // Lead Info with transaction summary
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -534,11 +536,41 @@ class _LeadsScreenState extends State<LeadsScreen> {
                           ),
                         ],
                       ),
+                      // Add transaction summary here
+                      FutureBuilder<int>(
+                        future: _getLeadTransactionCount(lead.userId),
+                        builder: (context, snapshot) {
+                          if (snapshot.hasData && snapshot.data! > 0) {
+                            return Padding(
+                              padding: const EdgeInsets.only(top: 8),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.shopping_cart,
+                                    size: 12,
+                                    color: Colors.green.shade600,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    '${snapshot.data} ${snapshot.data == 1 ? 'transaction' : 'transactions'}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.green.shade700,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                          return const SizedBox.shrink();
+                        },
+                      ),
                     ],
                   ),
                 ),
 
-                // Status Badge & Menu
+                // Status Badge & Menu (your existing code)
                 Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
@@ -581,6 +613,45 @@ class _LeadsScreenState extends State<LeadsScreen> {
         ),
       ),
     );
+  }void _showLeadTransactions(Lead lead) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(24),
+        ),
+      ),
+      builder: (context) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.7,
+          minChildSize: 0.5,
+          maxChildSize: 0.9,
+          expand: false,
+          builder: (context, scrollController) {
+            return LeadTransactionsSheet(
+              lead: lead,
+              scrollController: scrollController,
+            );
+          },
+        );
+      },
+    );
+  }
+
+
+// Add this helper method to your LeadsScreen class
+  Future<int> _getLeadTransactionCount(int leadId) async {
+    try {
+      final dbHelper = DatabaseHelper();
+      final userId = await _getCurrentUserId();
+      final sales = await dbHelper.getSalesByLeadId(userId, leadId);
+      return sales.length;
+    } catch (e) {
+      print('Error getting transaction count: $e');
+      return 0;
+    }
   }
 
   Color _getScoreColor(double score) {

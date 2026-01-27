@@ -3,7 +3,11 @@ import '/components/navigation_bar.dart';
 import '/database/database_helper.dart' ;
 import '/models/lead.dart' as hide ; // Import Lead model to get phone numbers
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:url_launcher/url_launcher.dart'; // Add for launching calls/SMS
+import 'package:url_launcher/url_launcher.dart';
+import 'package:intl/intl.dart';
+
+
+import 'customer_activity_screen.dart'; // Add for launching calls/SMS
 
 // Add to pubspec.yaml: url_launcher: ^6.0.0
 
@@ -15,6 +19,7 @@ void main() {
 // Main App
 class MessageScreen extends StatelessWidget {
   const MessageScreen({super.key});
+
 
   @override
   Widget build(BuildContext context) {
@@ -41,14 +46,309 @@ class CommunicationsHub extends StatefulWidget {
 
 class _CommunicationsHubState extends State<CommunicationsHub> {
   List<Lead> _leads = []; // Changed from Chat to Lead
-  List<Lead> _todaysFollowUps = [];
+  List<Lead> _todaysFollowUp = [];
+  List<FollowUpItem> _todaysFollowUps = [];
   bool _isLoading = true;
   final DatabaseHelper _dbHelper = DatabaseHelper();
-
+  bool _isLoadingFollowUps = false;
+  int _userId = 1;
   @override
   void initState() {
     super.initState();
+    print('🚀 INIT: User ID is $_userId');
     _loadLeads();
+    // _loadUserId();
+    _loadTodaysFollowUps();
+    _debugAndInitialize();
+  }
+
+  Future<void> _debugAndInitialize() async {
+    print('=== DEBUG START ===');
+
+    // Check SharedPreferences
+    SharedPreferences prefs = await SharedPreferences.getInstance();
+    print('All SharedPreferences keys: ${prefs.getKeys()}');
+
+    // Check userId specifically
+    final userId = prefs.getInt('userId');
+    print('Stored userId: $userId');
+
+    // If null or 0, set it to 1
+    if (userId == null || userId == 0) {
+      print('WARNING: userId is $userId. Setting to 1.');
+      await prefs.setInt('userId', 1);
+      _userId = 1;
+    } else {
+      _userId = userId;
+    }
+
+    print('Final userId: $_userId');
+
+    // Now load data
+    await _loadLeads();
+    await _loadTodaysFollowUps();
+
+    print('=== DEBUG END ===');
+  }
+  // Future<void> _loadUserId() async {
+  //   SharedPreferences prefs = await SharedPreferences.getInstance();
+  //   int userId = prefs.getInt('userId') ?? 1;
+  //   print('DEBUG: Loaded user ID from SharedPreferences: $userId');
+  //   setState(() {
+  //     _userId = userId;
+  //   });
+  // }
+  Future<void> _loadTodaysFollowUps() async {
+    setState(() {
+      _isLoadingFollowUps = true;
+    });
+
+    try {
+      final dbHelper = DatabaseHelper();
+
+      print('Loading follow-ups for user: $_userId');
+
+      // First, get ALL interactions
+      final allInteractions = await dbHelper.getInteractionsByUserId(_userId);
+      print('Found ${allInteractions.length} total interactions');
+
+      final today = DateTime.now();
+      final todayString = DateFormat('yyyy-MM-dd').format(today);
+      print('Today is: $todayString');
+
+      // Get all leads for this user
+      final allLeads = await dbHelper.getLeadsByUserId(_userId);
+      print('Found ${allLeads.length} leads');
+
+      final todayItems = <FollowUpItem>[];
+
+      for (final lead in allLeads) {
+        print('Checking lead: ${lead.name} (ID: ${lead.id})');
+
+        // Get interactions for this specific lead
+        final leadInteractions = allInteractions.where((interaction) {
+          final leadId = interaction['leadId'];
+          // Handle different types - convert both to String for comparison
+          final interactionLeadId = leadId?.toString();
+          final currentLeadId = lead.id?.toString();
+          return interactionLeadId == currentLeadId;
+        }).toList();
+
+        print('Lead ${lead.name} has ${leadInteractions.length} interactions');
+
+        if (leadInteractions.isEmpty) {
+          print('Skipping ${lead.name} - no interactions');
+          continue;
+        }
+
+        // Find nearest future follow-up or most recent activity
+        Map<String, dynamic>? selectedInteraction;
+        DateTime? selectedDate;
+        bool isFollowUp = false;
+
+        // First, check for today's follow-up or nearest future follow-up
+        DateTime? nearestFutureFollowUp;
+        Map<String, dynamic>? nearestFutureInteraction;
+
+        for (final interaction in leadInteractions) {
+          final followUpDateStr = interaction['followUpDate'] as String?;
+          if (followUpDateStr != null) {
+            try {
+              final followUpDate = DateTime.parse(followUpDateStr);
+              final followUpDateFormatted = DateFormat('yyyy-MM-dd').format(followUpDate);
+
+              if (followUpDateFormatted == todayString) {
+                // Today's follow-up found
+                selectedInteraction = interaction;
+                selectedDate = followUpDate;
+                isFollowUp = true;
+                print('Found TODAY follow-up for ${lead.name}: ${interaction['type']}');
+                break;
+              } else if (followUpDate.isAfter(today)) {
+                // Check if this is the nearest future follow-up
+                if (nearestFutureFollowUp == null || followUpDate.isBefore(nearestFutureFollowUp)) {
+                  nearestFutureFollowUp = followUpDate;
+                  nearestFutureInteraction = interaction;
+                }
+              }
+            } catch (e) {
+              print('Error parsing follow-up date for ${lead.name}: $e');
+            }
+          }
+        }
+
+        // If no today's follow-up, use the nearest future follow-up
+        if (selectedInteraction == null && nearestFutureInteraction != null) {
+          selectedInteraction = nearestFutureInteraction;
+          selectedDate = nearestFutureFollowUp;
+          isFollowUp = true;
+          print('Found FUTURE follow-up for ${lead.name}: ${DateFormat('yyyy-MM-dd').format(selectedDate!)}');
+        }
+
+        // If still no follow-up, find the most recent activity
+        if (selectedInteraction == null) {
+          // Sort interactions by date (newest first)
+          leadInteractions.sort((a, b) {
+            try {
+              final dateA = DateTime.parse(a['date'] as String);
+              final dateB = DateTime.parse(b['date'] as String);
+              return dateB.compareTo(dateA);
+            } catch (e) {
+              return 0;
+            }
+          });
+
+          final mostRecent = leadInteractions.first;
+          selectedInteraction = mostRecent;
+          isFollowUp = false;
+
+          try {
+            final interactionDate = DateTime.parse(mostRecent['date'] as String);
+            selectedDate = interactionDate;
+            print('Using RECENT activity for ${lead.name}: ${interactionDate}');
+          } catch (e) {
+            selectedDate = DateTime.now();
+          }
+        }
+
+        if (selectedInteraction != null && selectedDate != null) {
+          todayItems.add(FollowUpItem(
+            lead: lead,
+            interaction: selectedInteraction,
+            followUpDate: selectedDate,
+            isFollowUp: isFollowUp,
+          ));
+          print('Added ${lead.name} to follow-ups (${isFollowUp ? 'follow-up' : 'recent activity'})');
+        }
+      }
+
+      // Sort: today's follow-ups first, then future follow-ups, then recent activities
+      todayItems.sort((a, b) {
+        final aDate = a.followUpDate;
+        final bDate = b.followUpDate;
+        final aIsToday = DateFormat('yyyy-MM-dd').format(aDate) == todayString;
+        final bIsToday = DateFormat('yyyy-MM-dd').format(bDate) == todayString;
+
+        if (aIsToday && !bIsToday) return -1;
+        if (!aIsToday && bIsToday) return 1;
+
+        // If both are follow-ups or both are recent, sort by date
+        if (a.isFollowUp && b.isFollowUp) {
+          return aDate.compareTo(bDate); // Earlier dates first
+        }
+
+        if (!a.isFollowUp && !b.isFollowUp) {
+          return bDate.compareTo(aDate); // Recent activities: newer first
+        }
+
+        // Follow-ups come before recent activities
+        if (a.isFollowUp && !b.isFollowUp) return -1;
+        return 1;
+      });
+
+      // Limit to max 5 items for better UI
+      final limitedItems = todayItems.take(5).toList();
+
+      print('Total follow-up items found: ${todayItems.length}');
+      print('Limited to: ${limitedItems.length} items');
+
+      setState(() {
+        _todaysFollowUps = limitedItems;
+      });
+    } catch (e) {
+      print('Error loading follow-ups: $e');
+      setState(() {
+        _todaysFollowUps = [];
+      });
+    } finally {
+      setState(() {
+        _isLoadingFollowUps = false;
+      });
+    }
+  }
+  String _getActivityIcon(String type) {
+    switch (type.toLowerCase()) {
+      case 'call': return '📞';
+      case 'followup': return '⏰';
+      case 'order': return '📦';
+      case 'loan': return '💰';
+      case 'payment': return '💵';
+      case 'meeting': return '👥';
+      case 'note': return '📝';
+      default: return '📋';
+    }
+  }
+
+  String _getActivitySummary(String type, Map<String, dynamic> interaction) {
+    final notes = interaction['notes'] as String? ?? '';
+    final duration = interaction['duration'] as int?;
+    final amount = interaction['amount'] as double?;
+
+    final hasFollowUp = interaction['followUpDate'] != null;
+
+    switch (type.toLowerCase()) {
+      case 'call':
+        final durationText = duration != null ? ' ($duration min)' : '';
+        return hasFollowUp ? 'Follow-up call$durationText' : 'Call$durationText';
+      case 'followup':
+        return 'Follow-up required';
+      case 'order':
+        final amountText = amount != null ? ': \$${amount.toStringAsFixed(2)}' : '';
+        return 'Order$amountText';
+      case 'loan':
+        final amountText = amount != null ? ': \$${amount.toStringAsFixed(2)}' : '';
+        return 'Loan$amountText';
+      case 'payment':
+        final amountText = amount != null ? ': \$${amount.toStringAsFixed(2)}' : '';
+        return 'Payment$amountText';
+      case 'meeting':
+        final durationText = duration != null ? ' ($duration min)' : '';
+        return hasFollowUp ? 'Follow-up meeting$durationText' : 'Meeting$durationText';
+      case 'note':
+        return notes.isNotEmpty && notes.length > 30
+            ? '${notes.substring(0, 30)}...'
+            : notes;
+      default:
+        return notes.isNotEmpty && notes.length > 30
+            ? '${notes.substring(0, 30)}...'
+            : notes;
+    }
+  }
+  String _getFollowUpTimeDisplay(DateTime date) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final compareDate = DateTime(date.year, date.month, date.day);
+
+    final difference = compareDate.difference(today).inDays;
+
+    if (difference == 0) {
+      return 'Today';
+    } else if (difference == 1) {
+      return 'Tomorrow';
+    } else if (difference > 1 && difference <= 7) {
+      return 'In $difference days';
+    } else if (difference > 7) {
+      final weeks = (difference / 7).floor();
+      return 'In $weeks weeks';
+    } else if (difference == -1) {
+      return 'Yesterday';
+    } else if (difference < -1 && difference >= -7) {
+      return '${-difference} days ago';
+    } else {
+      return '${DateFormat('MMM dd').format(date)}';
+    }
+  }
+  Color _getActivityColor(String type) {
+    switch (type.toLowerCase()) {
+      case 'call': return Colors.green;
+      case 'followup': return Colors.orange;
+      case 'order': return Colors.blue;
+      case 'loan': return Colors.purple;
+      case 'payment': return Colors.green;
+      case 'meeting': return Colors.red;
+      case 'note': return Colors.grey;
+      default: return Colors.blue;
+    }
   }
 
   Future<void> _loadLeads() async {
@@ -61,12 +361,12 @@ class _CommunicationsHubState extends State<CommunicationsHub> {
       final dbHelper = DatabaseHelper();
       _leads = await dbHelper.getLeadsByUserId(userId);
 
-      _todaysFollowUps = _leads.where((lead) => true).toList();
+      _todaysFollowUp = _leads.where((lead) => true).toList();
 
     } catch (e) {
       print('Error loading leads: $e');
       _leads = [];
-      _todaysFollowUps = [];
+      _todaysFollowUp = [];
     } finally {
       setState(() => _isLoading = false);
     }
@@ -416,8 +716,283 @@ class _CommunicationsHubState extends State<CommunicationsHub> {
     );
   }
 
-  // Today's Follow-ups Section (NEW)
+  // // Today's Follow-ups Section (NEW)
+  // Widget _buildFollowUpSection() {
+  //   return Column(
+  //     crossAxisAlignment: CrossAxisAlignment.start,
+  //     children: [
+  //       Padding(
+  //         padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+  //         child: Row(
+  //           mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  //           children: [
+  //             const Text(
+  //               "Today's Follow-ups",
+  //               style: TextStyle(
+  //                 fontSize: 16,
+  //                 fontWeight: FontWeight.w600,
+  //                 color: Colors.black87,
+  //               ),
+  //             ),
+  //             Chip(
+  //               label: Text('${_todaysFollowUps.length} leads'),
+  //               backgroundColor: const Color(0xFF0175FF).withOpacity(0.1),
+  //             ),
+  //           ],
+  //         ),
+  //       ),
+  //       SizedBox(
+  //         height: 160,
+  //         child: ListView.builder(
+  //           scrollDirection: Axis.horizontal,
+  //           padding: const EdgeInsets.symmetric(horizontal: 20),
+  //           itemCount: _todaysFollowUps.length,
+  //           itemBuilder: (context, index) {
+  //             return _buildFollowUpCard(_todaysFollowUps[index]);
+  //           },
+  //         ),
+  //       ),
+  //       const SizedBox(height: 16),
+  //     ],
+  //   );
+  // }
+  //
+  // Widget _buildFollowUpCard(Lead lead) {
+  //   return Container(
+  //     width: 200,
+  //     margin: const EdgeInsets.only(right: 12),
+  //     padding: const EdgeInsets.all(12),
+  //     decoration: BoxDecoration(
+  //       color: const Color(0xFF0175FF).withOpacity(0.05),
+  //       borderRadius: BorderRadius.circular(16),
+  //       border: Border.all(
+  //         color: const Color(0xFF0175FF).withOpacity(0.2),
+  //         width: 1,
+  //       ),
+  //     ),
+  //       child: ClipRRect( // prevents visual overflow
+  //         borderRadius: BorderRadius.circular(16),
+  //     child: Column(
+  //       crossAxisAlignment: CrossAxisAlignment.start,
+  //       mainAxisSize: MainAxisSize.min,
+  //       children: [
+  //         Text(
+  //           lead.name,
+  //           style: const TextStyle(
+  //             fontSize: 16,
+  //             fontWeight: FontWeight.w600,
+  //             color: Colors.black87,
+  //           ),
+  //           maxLines: 1,
+  //           overflow: TextOverflow.ellipsis,
+  //         ),
+  //         if (lead.phone != null) ...[
+  //           const SizedBox(height: 4),
+  //           Text(
+  //             lead.phone!,
+  //             maxLines: 1,
+  //             overflow: TextOverflow.ellipsis,
+  //             style: TextStyle(
+  //               fontSize: 14,
+  //               color: Colors.grey.shade600,
+  //             ),
+  //           ),
+  //         ],
+  //         const SizedBox(height: 8),
+  //         Wrap(
+  //           spacing: 8,
+  //           runSpacing: 4,
+  //           children: [
+  //             ActionChip(
+  //               avatar: const Icon(Icons.phone, size: 16),
+  //               label: const Text('Call'),
+  //               onPressed: () => _callLead(lead),
+  //             ),
+  //             ActionChip(
+  //               avatar: const Icon(Icons.message, size: 16),
+  //               label: const Text('SMS'),
+  //               onPressed: () => _smsLead(lead),
+  //             ),
+  //           ],
+  //         ),
+  //       ],
+  //     ),
+  //       ),
+  //   );
+  // }
+
+
+
+
+
+
+
+  Widget _buildFollowUpCard(FollowUpItem item) {
+    final type = item.interaction['type'] as String? ?? 'followup';
+    final activityIcon = _getActivityIcon(type);
+    final activitySummary = _getActivitySummary(type, item.interaction);
+    final activityColor = _getActivityColor(type);
+    final timeDisplay = _getFollowUpTimeDisplay(item.followUpDate);
+    final isToday = timeDisplay == 'Today';
+
+    return GestureDetector(
+      onTap: () {
+        // Navigate to customer activity screen for this lead
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (context) =>  CustomerActivityScreen.withLead(item.lead),
+          ),
+        );
+      },
+      child: Container(
+        width: 280,
+        margin: const EdgeInsets.only(right: 12),
+        child: Card(
+          elevation: 2,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Lead Info
+                Row(
+                  children: [
+                    CircleAvatar(
+                      backgroundColor: const Color(0xFF0175FF).withOpacity(0.1),
+                      radius: 20,
+                      child: Text(
+                        item.lead.name[0].toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF0175FF),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.lead.name,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            item.lead.company,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.grey.shade600,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+
+                // Activity Type Badge
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: activityColor.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(activityIcon),
+                      const SizedBox(width: 4),
+                      Text(
+                        type.toUpperCase(),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: activityColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 8),
+
+                // Activity Summary
+                Text(
+                  activitySummary,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Colors.grey.shade700,
+                  ),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 8),
+
+                // Date and Status
+                Row(
+                  children: [
+                    Icon(
+                      Icons.calendar_today,
+                      size: 14,
+                      color: Colors.grey.shade600,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      DateFormat('MMM dd, yyyy').format(item.followUpDate),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: isToday
+                            ? Colors.orange.withOpacity(0.1)
+                            : Colors.blue.withOpacity(0.1),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        timeDisplay,
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: isToday ? Colors.orange : Colors.blue,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildFollowUpSection() {
+    if (_isLoadingFollowUps) {
+      return _buildFollowUpLoading();
+    }
+
+    if (_todaysFollowUps.isEmpty) {
+      return _buildEmptyFollowUpState();
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -442,7 +1017,7 @@ class _CommunicationsHubState extends State<CommunicationsHub> {
           ),
         ),
         SizedBox(
-          height: 160,
+          height: 180, // Increased slightly for better content
           child: ListView.builder(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 20),
@@ -457,67 +1032,157 @@ class _CommunicationsHubState extends State<CommunicationsHub> {
     );
   }
 
-  Widget _buildFollowUpCard(Lead lead) {
-    return Container(
-      width: 200,
-      margin: const EdgeInsets.only(right: 12),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0175FF).withOpacity(0.05),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: const Color(0xFF0175FF).withOpacity(0.2),
-          width: 1,
-        ),
-      ),
-        child: ClipRRect( // prevents visual overflow
-          borderRadius: BorderRadius.circular(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            lead.name,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: Colors.black87,
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          if (lead.phone != null) ...[
-            const SizedBox(height: 4),
-            Text(
-              lead.phone!,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 14,
-                color: Colors.grey.shade600,
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
+  Widget _buildFollowUpLoading() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              ActionChip(
-                avatar: const Icon(Icons.phone, size: 16),
-                label: const Text('Call'),
-                onPressed: () => _callLead(lead),
+              Container(
+                width: 150,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(4),
+                ),
               ),
-              ActionChip(
-                avatar: const Icon(Icons.message, size: 16),
-                label: const Text('SMS'),
-                onPressed: () => _smsLead(lead),
+              Container(
+                width: 60,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(12),
+                ),
               ),
             ],
           ),
-        ],
-      ),
         ),
+        SizedBox(
+          height: 180,
+          child: ListView.builder(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            itemCount: 3,
+            itemBuilder: (context, index) {
+              return Container(
+                width: 280,
+                margin: const EdgeInsets.only(right: 12),
+                child: Card(
+                  elevation: 2,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            CircleAvatar(
+                              backgroundColor: Colors.grey,
+                              radius: 20,
+                            ),
+                            SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: 100,
+                                    height: 16,
+                                    child: ColoredBox(color: Colors.grey),
+                                  ),
+                                  SizedBox(height: 4),
+                                  SizedBox(
+                                    width: 80,
+                                    height: 12,
+                                    child: ColoredBox(color: Colors.grey),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+  }
+
+  Widget _buildEmptyFollowUpState() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                "Today's Follow-ups",
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87,
+                ),
+              ),
+              Chip(
+                label: const Text('0 leads'),
+                backgroundColor: Colors.grey.shade200,
+              ),
+            ],
+          ),
+        ),
+        Container(
+          margin: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade50,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: Colors.grey.shade200),
+          ),
+          child: Column(
+            children: [
+              Icon(
+                Icons.calendar_today,
+                size: 48,
+                color: Colors.grey.shade400,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'No Follow-ups Scheduled',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                'Schedule activities with customers to see them here',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  color: Colors.grey.shade600,
+                ),
+              ),
+              const SizedBox(height: 16),
+
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
     );
   }
 
@@ -745,10 +1410,23 @@ class _CommunicationsHubState extends State<CommunicationsHub> {
 
       setState(() {
         _leads = searchResults;
-        _todaysFollowUps = searchResults.where((lead) => true).toList();
+        _todaysFollowUp = searchResults.where((lead) => true).toList();
       });
     } catch (e) {
       print('Error searching leads: $e');
     }
   }
+}
+class FollowUpItem {
+  final Lead lead;
+  final Map<String, dynamic> interaction;
+  final DateTime followUpDate;
+  final bool isFollowUp; // true for scheduled follow-ups, false for recent activities
+
+  FollowUpItem({
+    required this.lead,
+    required this.interaction,
+    required this.followUpDate,
+    this.isFollowUp = true,
+  });
 }

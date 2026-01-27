@@ -1,7 +1,5 @@
 // lib/database/database_helper.dart
 import 'dart:io';
-
-
 import 'package:sqflite/sqflite.dart';
 import 'package:path/path.dart';
 import 'package:path_provider/path_provider.dart';
@@ -28,7 +26,7 @@ class DatabaseHelper {
 
     return await openDatabase(
       path,
-      version: 5,
+      version: 6,
       onCreate: _createTables,
       onUpgrade: _upgradeDatabase,
     );
@@ -82,14 +80,15 @@ class DatabaseHelper {
     await db.execute('''
       CREATE TABLE interactions(
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        customerId INTEGER,
+        leadId INTEGER,
         userId INTEGER,
         type TEXT NOT NULL,
         notes TEXT,
+        amount REAL,
         date TEXT NOT NULL,
         duration INTEGER,
         followUpDate TEXT,
-        FOREIGN KEY (customerId) REFERENCES customers (id) ON DELETE CASCADE,
+        FOREIGN KEY (leadId) REFERENCES customers (id) ON DELETE CASCADE,
         FOREIGN KEY (userId) REFERENCES users (id) ON DELETE CASCADE
       )
     ''');
@@ -1486,7 +1485,63 @@ class DatabaseHelper {
       };
     }
   }
+// Add this to your DatabaseHelper class
+  Future<List<Map<String, dynamic>>> getSalesByLeadId(int userId, int leadId) async {
+    try {
+      final db = await database;
 
+      // Get sales for this specific lead/customer
+      final sales = await db.query(
+        'sales',
+        where: 'userId = ? AND customerId = ?',
+        whereArgs: [userId, leadId],
+        orderBy: 'createdAt DESC',
+      );
+
+      // Get items for each sale
+      for (var sale in sales) {
+        final items = await db.query(
+          'sale_items',
+          where: 'saleId = ?',
+          whereArgs: [sale['id']],
+        );
+        sale['items'] = items;
+      }
+
+      return sales;
+    } catch (e) {
+      print('Error getting sales by lead: $e');
+      return [];
+    }
+  }
+
+// Or a simpler version if you just need basic info
+  Future<List<Map<String, dynamic>>> getLeadTransactions(int userId, int leadId) async {
+    try {
+      final db = await database;
+
+      return await db.rawQuery('''
+      SELECT 
+        s.id,
+        s.saleNumber,
+        s.finalAmount,
+        s.paymentMethod,
+        s.status,
+        s.createdAt,
+        COUNT(si.id) as itemCount,
+        GROUP_CONCAT(si.productName) as products
+      FROM sales s
+      LEFT JOIN sale_items si ON s.id = si.saleId
+      WHERE s.userId = ? AND s.customerId = ?
+      GROUP BY s.id
+      ORDER BY s.createdAt DESC
+      LIMIT 20
+    ''', [userId, leadId]);
+    } catch (e) {
+      print('Error getting lead transactions: $e');
+      return [];
+    }
+  }
 
 // Get customer growth trend data
 
@@ -1648,6 +1703,208 @@ class DatabaseHelper {
     }
 
     return statusData;
+  }
+
+  // ======================
+// CUSTOMER ACTIVITY/INTERACTION METHODS
+// ======================
+
+// Add a new interaction/activity for a lead
+  Future<int> addCustomerActivity({
+    required int leadId,
+    required int userId,
+    required String type, // call, followup, order, loan, payment, meeting, note
+    required String description,
+    double? amount,
+    DateTime? followUpDate,
+    int? duration, // in minutes
+  }) async {
+    final db = await database;
+
+    return await db.insert('interactions', {
+      'leadId': leadId,
+      'userId': userId,
+      'type': type,
+      'notes': description,
+      'amount': amount,
+      'date': DateTime.now().toIso8601String(),
+      'duration': duration,
+      'followUpDate': followUpDate?.toIso8601String(),
+    });
+  }
+
+// Get all activities for a specific lead
+  Future<List<Map<String, dynamic>>> getLeadActivities(int userId, int leadId) async {
+    final db = await database;
+
+    return await db.rawQuery('''
+    SELECT 
+      i.*,
+      l.name as leadName,
+      l.email as leadEmail,
+      l.company as company
+    FROM interactions i
+    LEFT JOIN leads l ON i.leadId = l.id
+    WHERE i.userId = ? AND i.leadId = ?
+    ORDER BY i.date DESC
+    LIMIT 50
+  ''', [userId, leadId]);
+  }
+
+// Get recent activities for all leads
+  Future<List<Map<String, dynamic>>> getRecentActivities(int userId, {int limit = 20}) async {
+    final db = await database;
+
+    return await db.rawQuery('''
+    SELECT 
+      i.*,
+      l.name as leadName,
+      l.email as leadEmail,
+      l.company as company
+    FROM interactions i
+    LEFT JOIN leads l ON i.leadId = l.id
+    WHERE i.userId = ?
+    ORDER BY i.date DESC
+    LIMIT ?
+  ''', [userId, limit]);
+  }
+
+// Calculate loan balance for a lead
+  Future<double> getLoanBalance(int userId, int leadId) async {
+    final db = await database;
+
+    // Sum of all loan amounts
+    final loansResult = await db.rawQuery('''
+    SELECT COALESCE(SUM(amount), 0) as totalLoans
+    FROM interactions 
+    WHERE userId = ? AND leadId = ? AND type = 'loan'
+  ''', [userId, leadId]);
+
+    // Sum of all payment amounts
+    final paymentsResult = await db.rawQuery('''
+    SELECT COALESCE(SUM(amount), 0) as totalPayments
+    FROM interactions 
+    WHERE userId = ? AND leadId = ? AND type = 'payment'
+  ''', [userId, leadId]);
+
+    final totalLoans = loansResult.isNotEmpty ? (loansResult.first['totalLoans'] as num?)?.toDouble() ?? 0.0 : 0.0;
+    final totalPayments = paymentsResult.isNotEmpty ? (paymentsResult.first['totalPayments'] as num?)?.toDouble() ?? 0.0 : 0.0;
+
+    return totalLoans - totalPayments;
+  }
+
+// Get upcoming follow-ups
+  Future<List<Map<String, dynamic>>> getUpcomingFollowUps(int userId) async {
+    final db = await database;
+    final now = DateTime.now().toIso8601String();
+
+    return await db.rawQuery('''
+    SELECT 
+      i.*,
+      l.name as leadName,
+      l.phone as leadPhone,
+      l.email as leadEmail
+    FROM interactions i
+    LEFT JOIN leads l ON i.leadId = l.id
+    WHERE i.userId = ? 
+      AND i.followUpDate >= ?
+      AND i.type IN ('call', 'followup', 'meeting')
+    ORDER BY i.followUpDate ASC
+    LIMIT 20
+  ''', [userId, now]);
+  }
+
+// Get activity statistics
+  Future<Map<String, dynamic>> getActivityStats(int userId, int leadId) async {
+    final db = await database;
+
+    final result = await db.rawQuery('''
+    SELECT 
+      type,
+      COUNT(*) as count,
+      MAX(date) as lastActivity
+    FROM interactions 
+    WHERE userId = ? AND leadId = ?
+    GROUP BY type
+    ORDER BY count DESC
+  ''', [userId, leadId]);
+
+    final Map<String, dynamic> stats = {
+      'totalActivities': 0,
+      'lastActivity': null,
+      'byType': {},
+    };
+
+    int total = 0;
+    DateTime? lastActivity;
+
+    for (var row in result) {
+      final type = row['type'] as String;
+      final count = row['count'] as int;
+      final last = row['lastActivity'] as String?;
+
+      stats['byType'][type] = count;
+      total += count;
+
+      if (last != null) {
+        final date = DateTime.parse(last);
+        if (lastActivity == null || date.isAfter(lastActivity)) {
+          lastActivity = date;
+        }
+      }
+    }
+
+    stats['totalActivities'] = total;
+    stats['lastActivity'] = lastActivity?.toIso8601String();
+
+    return stats;
+  }
+  // In DatabaseHelper class
+  Future<List<Map<String, dynamic>>> getAllFollowUpInteractions(int userId) async {
+    try {
+      final db = await database;
+      return await db.query(
+        'interactions',
+        where: 'userId = ? AND followUpDate IS NOT NULL',
+        whereArgs: [userId],
+        orderBy: 'followUpDate ASC',
+      );
+    } catch (e) {
+      print('Error getting follow-up interactions: $e');
+      return [];
+    }
+  }
+  Future<List<Map<String, dynamic>>> getInteractionsByUserId(int userId) async {
+    try {
+      final db = await database;
+      return await db.query(
+        'interactions',
+        where: 'userId = ?',
+        whereArgs: [userId],
+        orderBy: 'date DESC',
+      );
+    } catch (e) {
+      print('Error getting interactions by user id: $e');
+      return [];
+    }
+  }
+  Future<Lead?> getLeadByIdFollowup(int leadId) async {
+    try {
+      final db = await database;
+      final result = await db.query(
+        'leads',
+        where: 'id = ?',
+        whereArgs: [leadId],
+      );
+
+      if (result.isNotEmpty) {
+        return Lead.fromMap(result.first);
+      }
+      return null;
+    } catch (e) {
+      print('Error getting lead by id: $e');
+      return null;
+    }
   }
 
 }

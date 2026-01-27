@@ -7,6 +7,7 @@ import 'account_setting_page.dart';
 import '/screens/admin/recent_order_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '/components/navigation_bar.dart';
+import 'customer_activity_screen.dart';
 import 'message_screen.dart';
 
 
@@ -162,22 +163,22 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
 
                     // Menu Options
-                    _buildMenuCard(
-                      title: 'Account Settings',
-                      subtitle: 'Manage your account details',
-                      icon: Icons.settings_rounded,
-                      iconColor: const Color(0xFF0175FF),
-                      iconBgColor:
-                      const Color(0xFF0175FF).withOpacity(0.1),
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const AccountSetting(),
-                          ),
-                        );
-                      },
-                    ),
+                    // _buildMenuCard(
+                    //   title: 'Account Settings',
+                    //   subtitle: 'Manage your account details',
+                    //   icon: Icons.settings_rounded,
+                    //   iconColor: const Color(0xFF0175FF),
+                    //   iconBgColor:
+                    //   const Color(0xFF0175FF).withOpacity(0.1),
+                    //   onTap: () {
+                    //     Navigator.push(
+                    //       context,
+                    //       MaterialPageRoute(
+                    //         builder: (_) => const AccountSetting(),
+                    //       ),
+                    //     );
+                    //   },
+                    // ),
 
                     _buildMenuCard(
                       title: 'Analytics & Reports',
@@ -196,8 +197,8 @@ class _ProfilePageState extends State<ProfilePage> {
                     ),
 
                     _buildMenuCard(
-                      title: 'Recent Orders',
-                      subtitle: 'Check your recent purchases',
+                      title: 'Customer Activity',
+                      subtitle: 'Check  customer activity',
                       icon: Icons.shopping_bag_rounded,
                       iconColor: Colors.orange,
                       iconBgColor: Colors.orange.withOpacity(0.1),
@@ -206,9 +207,7 @@ class _ProfilePageState extends State<ProfilePage> {
                           context,
                           MaterialPageRoute(
                             builder: (context) =>
-                            const RecentOrder(
-                              customerId: 0,
-                            ),
+                                CustomerActivityScreen(),
                           ),
                         );
                       },
